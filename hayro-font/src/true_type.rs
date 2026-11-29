@@ -36,12 +36,19 @@ impl TrueTypeFont {
         }
 
         // Not embedded: a TrueType program the font resolver finds for the font's name (an installed font, as
-        // Acrobat uses: Wingdings for pdf.js issue7454) is drawn as if it were embedded. A resolver that only has
-        // the standard fonts (Type 1 programs) leaves the font to them, as before.
+        // Acrobat uses: Wingdings for pdf.js issue7454) is drawn as if it were embedded. When the resolver answers
+        // with the same program as for the standard font it would pick, or with a Type 1 program, the font is
+        // left to the standard font, as before (its widths and glyph names apply then).
+        let query = FallbackFontQuery::new(dict);
+        let standard = loader
+            .programs
+            .resolve(&FontQuery::Standard(query.pick_standard_font()))
+            .map(|program| program.content_hash());
         if let Some(installed) = loader
             .programs
-            .resolve(&FontQuery::Fallback(FallbackFontQuery::new(dict)))
+            .resolve(&FontQuery::Fallback(query))
             .filter(|program| program.kind() == ProgramKind::Sfnt)
+            .filter(|program| Some(program.content_hash()) != standard)
             .and_then(|program| EmbeddedKind::with_program(dict, loader, program))
         {
             return Some(Self {
