@@ -285,9 +285,11 @@ fn interpret_visible_annotation<'a>(
             };
             device.push_transparency_group(synth.opacity, None, blend);
         }
+        // A FreeText appearance draws with two fonts of its own (`annotation::freetext_resources_bytes`).
+        let own = synth.fonts.then(freetext_resources).flatten();
         interpret(
             TypedIter::new(synth.ops.as_bytes()),
-            resources,
+            own.as_ref().unwrap_or(resources),
             context,
             device,
         );
@@ -295,6 +297,17 @@ fn interpret_visible_annotation<'a>(
             device.pop_transparency_group();
         }
     }
+}
+
+/// The resources of a synthesised FreeText appearance, built once.
+fn freetext_resources() -> Option<Resources<'static>> {
+    use hayro_syntax::reader::{Reader, ReaderExt};
+    static BYTES: std::sync::OnceLock<&'static [u8]> = std::sync::OnceLock::new();
+    let bytes: &'static [u8] =
+        BYTES.get_or_init(|| Box::leak(annotation::freetext_resources_bytes().into_boxed_slice()));
+    Reader::new(bytes)
+        .read_without_context::<Dict<'static>>()
+        .map(Resources::new)
 }
 
 fn appearance_stream<'a>(annot: &Dict<'a>) -> Option<Stream<'a>> {

@@ -835,9 +835,38 @@ fn synthesised(
         let mut x = chunk.form_xobject(inner, &encoded);
         x.deref_mut().filter(Filter::FlateDecode);
         x.bbox(bbox);
-        x.resources().finish();
+        let mut res = x.resources();
+        let fonts = synth.fonts.then(|| (ctx.new_ref(), ctx.new_ref()));
+        if let Some((win_ansi, ext_a)) = fonts {
+            let mut f = res.fonts();
+            f.pair(
+                Name(hayro_syntax::annotation::FREETEXT_FONT_WIN_ANSI),
+                win_ansi,
+            );
+            f.pair(
+                Name(hayro_syntax::annotation::FREETEXT_FONT_LATIN_EXT_A),
+                ext_a,
+            );
+        }
+        res.finish();
         if group {
             x.group().transparency();
+        }
+        x.finish();
+        // A FreeText appearance draws with two Helvetica fonts of its own (`annotation::freetext_resources_bytes`).
+        if let Some((win_ansi, ext_a)) = fonts {
+            chunk
+                .type1_font(win_ansi)
+                .base_font(Name(b"Helvetica"))
+                .encoding_predefined(Name(b"WinAnsiEncoding"));
+            let mut font = chunk.type1_font(ext_a);
+            font.base_font(Name(b"Helvetica"));
+            let mut encoding = font.encoding_custom();
+            encoding.base_encoding(Name(b"WinAnsiEncoding"));
+            encoding.differences().consecutive(
+                128,
+                hayro_syntax::annotation::latin_ext_a_glyph_names().map(|n| Name(n.as_bytes())),
+            );
         }
     }
     let placed = if group {
