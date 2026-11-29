@@ -718,6 +718,10 @@
     "link": true
   },
   {
+    "id": "shading_coons_cmyk_rgb_interpolation",
+    "file": "pdfs/custom/shading_coons_cmyk_rgb_interpolation.pdf"
+  },
+  {
     "id": "pattern_shading_type6_2",
     "file": "pdfs/custom/pattern_shading_type6_2.pdf"
   },
