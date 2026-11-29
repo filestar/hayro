@@ -317,6 +317,11 @@ impl<'a, T: Device<'a>> Device<'a> for StencilPatternDevice<'a, '_, T> {
         props: DrawProps<'a>,
         draw_mode: &DrawMode,
     ) {
+        // Text in an uncolored pattern is drawn in the pattern's color too (8.7.3.3), as paths are.
+        let props = DrawProps {
+            paint: self.paint.clone(),
+            ..props
+        };
         self.inner.draw_glyph_run(glyph_run, props, draw_mode);
     }
 

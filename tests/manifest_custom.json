@@ -1418,6 +1418,10 @@
     "file": "pdfs/custom/deeply_nested_object.pdf"
   },
   {
+    "id": "pattern_tiling_uncolored_text",
+    "file": "pdfs/custom/pattern_tiling_uncolored_text.pdf"
+  },
+  {
     "id": "pattern_tiling_uncolored_named_base",
     "file": "pdfs/custom/pattern_tiling_uncolored_named_base.pdf"
   },
