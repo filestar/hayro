@@ -726,6 +726,7 @@ impl ExtractionContext<'_> {
 /// left out, and one in a layer keeps its layer (`OC`) when optional content is kept.
 fn flatten_annotations(page: &Page<'_>, ctx: &mut ExtractionContext<'_>) -> Flattened {
     const HIDDEN: u32 = 1 << 1;
+    const NO_ROTATE: u32 = 1 << 4;
     const NO_VIEW: u32 = 1 << 5;
     let mut out = Flattened::default();
     let Some(annots) = page.raw().get::<Array<'_>>(ANNOTS) else {
@@ -740,9 +741,14 @@ fn flatten_annotations(page: &Page<'_>, ctx: &mut ExtractionContext<'_>) -> Flat
         } else {
             synthesised(&annot, page, ctx)
         };
-        let Some((xobject, matrix)) = placed else {
+        let Some((xobject, mut matrix)) = placed else {
             continue;
         };
+        if annot.get::<u32>(F).unwrap_or(0) & NO_ROTATE != 0
+            && let Some(rect) = annot.get::<[f32; 4]>(RECT)
+        {
+            matrix = no_rotate(matrix, rect, page);
+        }
         let name = ctx.unique_page_name(page, b"HayroAnnot");
         let oc = if ctx.keep_optional_content {
             annotation_oc(&annot, ctx).map(|r| (ctx.unique_page_name(page, b"HayroOC"), r))
@@ -757,6 +763,42 @@ fn flatten_annotations(page: &Page<'_>, ctx: &mut ExtractionContext<'_>) -> Flat
         });
     }
     out
+}
+
+/// PDF 32000-1 12.5.3, NoRotate: the annotation does not turn with the page's `Rotate`. It stays upright on the
+/// turned page, pivoting on the upper-left corner of its `Rect`, as hayro-interpret draws it.
+fn no_rotate(matrix: [f32; 6], rect: [f32; 4], page: &Page<'_>) -> [f32; 6] {
+    use hayro_syntax::page::Rotation;
+    let degrees: f64 = match page.rotation() {
+        Rotation::None => return matrix,
+        Rotation::Horizontal => 90.0,
+        Rotation::Flipped => 180.0,
+        Rotation::FlippedHorizontal => 270.0,
+    };
+    let (px, py) = (
+        f64::from(rect[0].min(rect[2])),
+        f64::from(rect[1].max(rect[3])),
+    );
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    // The turn about (px, py), applied after `matrix` (PDF matrices compose left to right).
+    let r = [
+        cos,
+        sin,
+        -sin,
+        cos,
+        px - cos * px + sin * py,
+        py - sin * px - cos * py,
+    ];
+    let m = matrix.map(f64::from);
+    [
+        m[0] * r[0] + m[1] * r[2],
+        m[0] * r[1] + m[1] * r[3],
+        m[2] * r[0] + m[3] * r[2],
+        m[2] * r[1] + m[3] * r[3],
+        m[4] * r[0] + m[5] * r[2] + r[4],
+        m[4] * r[1] + m[5] * r[3] + r[5],
+    ]
+    .map(|v| v as f32)
 }
 
 /// The annotation's normal appearance stream, written as a form `XObject`, and the matrix that places it.
