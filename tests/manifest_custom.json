@@ -24,6 +24,10 @@
     "file": "pdfs/custom/annotation_bbox_offset.pdf"
   },
   {
+    "id": "annotation_link_borders",
+    "file": "pdfs/custom/annotation_link_borders.pdf"
+  },
+  {
     "id": "annotation_freetext_no_ap",
     "file": "pdfs/custom/annotation_freetext_no_ap.pdf"
   },

@@ -12,7 +12,7 @@
 //! note icon is not drawn: it needs icons of the viewer's own.
 
 use crate::object::dict::keys::{
-    BORDER, BS, C, CA, CONTENTS, DA, IC, INKLIST, L, Q, QUADPOINTS, RECT, SUBTYPE, VERTICES, W,
+    BORDER, BS, C, CA, CONTENTS, D, DA, IC, INKLIST, L, Q, QUADPOINTS, RECT, S, SUBTYPE, VERTICES, W,
 };
 use crate::object::{Array, Dict, Name, Rect};
 use alloc::format;
@@ -94,6 +94,34 @@ fn border_width(annot: &Dict<'_>) -> f32 {
         }
     }
     1.0
+}
+
+/// The dash pattern operator of a border: `BS` with `/S /D` and its `D` (default `[3]`), else the fourth entry of
+/// `Border`, else solid.
+fn dash(annot: &Dict<'_>) -> String {
+    let pattern = |values: Vec<f32>| -> String {
+        if values.is_empty() || values.iter().all(|v| *v <= 0.0) || values.iter().any(|v| *v < 0.0) {
+            return "[] 0 d".to_string();
+        }
+        let parts: Vec<String> = values.iter().map(|v| num(*v)).collect();
+        format!("[{}] 0 d", parts.join(" "))
+    };
+    if let Some(bs) = annot.get::<Dict<'_>>(BS) {
+        if bs.get::<Name<'_>>(S).is_some_and(|s| s.as_ref() == b"D") {
+            return pattern(
+                bs.get::<Array<'_>>(D)
+                    .map(|a| numbers(&a))
+                    .unwrap_or_else(|| alloc::vec![3.0]),
+            );
+        }
+        return "[] 0 d".to_string();
+    }
+    if let Some(border) = annot.get::<Array<'_>>(BORDER)
+        && let Some(d) = border.iter::<Array<'_>>().next()
+    {
+        return pattern(numbers(&d));
+    }
+    "[] 0 d".to_string()
 }
 
 fn numbers(array: &Array<'_>) -> Vec<f32> {
@@ -351,6 +379,33 @@ pub fn synthesise(annot: &Dict<'_>) -> Option<Synthesised> {
                 }
             }
             multiply = highlight;
+        }
+        b"Link" => {
+            // Acrobat draws a link's border (pdf.js leaves it to its HTML layer): `BS`/`Border` width, 1 by default
+            // and none at 0, in `C`, black when `C` is missing or empty, dashed for `/S /D`. Every other style
+            // (underline, bevelled, inset) is drawn as a solid rectangle, as Acrobat does.
+            let rect = annot.get::<Rect>(RECT)?;
+            let width = border_width(annot);
+            if width == 0.0 {
+                return None;
+            }
+            let colour = match colour(annot, C) {
+                Colour::Components(c) => colour_op(&c, true),
+                _ => colour_op(&black, true),
+            };
+            let half = (width / 2.0) as f64;
+            let (x0, y0) = (rect.x0.min(rect.x1) + half, rect.y0.min(rect.y1) + half);
+            let w = (rect.x0.max(rect.x1) - rect.x0.min(rect.x1) - 2.0 * half).max(0.0);
+            let h = (rect.y0.max(rect.y1) - rect.y0.min(rect.y1) - 2.0 * half).max(0.0);
+            let _ = write!(ops, "{colour} {} w {} ", num(width), dash(annot));
+            let _ = write!(
+                ops,
+                "{} {} {} {} re S",
+                num(x0 as f32),
+                num(y0 as f32),
+                num(w as f32),
+                num(h as f32)
+            );
         }
         b"FreeText" => return freetext(annot, opacity),
         _ => return None,
