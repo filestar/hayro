@@ -1,4 +1,5 @@
 use crate::FontLoader;
+use crate::FontQuery;
 use crate::GlyphId;
 use crate::generated::{glyph_names, mac_os_roman, mac_roman, standard};
 use crate::program::{CmapPlatform, CmapSubtable, FontProgram, ProgramKind};
@@ -30,6 +31,21 @@ impl TrueTypeFont {
         if let Some(embedded) = EmbeddedKind::new(dict, loader) {
             return Some(Self {
                 kind: Kind::Embedded(embedded),
+                to_unicode,
+            });
+        }
+
+        // Not embedded: a TrueType program the font resolver finds for the font's name (an installed font, as
+        // Acrobat uses: Wingdings for pdf.js issue7454) is drawn as if it were embedded. A resolver that only has
+        // the standard fonts (Type 1 programs) leaves the font to them, as before.
+        if let Some(installed) = loader
+            .programs
+            .resolve(&FontQuery::Fallback(FallbackFontQuery::new(dict)))
+            .filter(|program| program.kind() == ProgramKind::Sfnt)
+            .and_then(|program| EmbeddedKind::with_program(dict, loader, program))
+        {
+            return Some(Self {
+                kind: Kind::Embedded(installed),
                 to_unicode,
             });
         }
@@ -196,15 +212,25 @@ struct EmbeddedKind {
 impl EmbeddedKind {
     fn new(dict: &Dict<'_>, loader: &FontLoader<'_>) -> Option<Self> {
         let descriptor = dict.get::<Dict<'_>>(FONT_DESC).unwrap_or_default();
+        let base_font = descriptor
+            .get::<Stream<'_>>(FONT_FILE2)
+            .and_then(|stream| loader.programs.load(&stream))
+            .filter(|program| program.kind() == ProgramKind::Sfnt)?;
+        Self::with_program(dict, loader, base_font)
+    }
+
+    /// The font drawn with `base_font`, an sfnt program: the embedded one, or an installed one.
+    fn with_program(
+        dict: &Dict<'_>,
+        _loader: &FontLoader<'_>,
+        base_font: FontProgram,
+    ) -> Option<Self> {
+        let descriptor = dict.get::<Dict<'_>>(FONT_DESC).unwrap_or_default();
 
         let font_flags = descriptor.get::<u32>(FLAGS).and_then(FontFlags::from_bits);
 
         let (widths, missing_width) = read_widths(dict, &descriptor)?;
         let (encoding, differences) = read_encoding(dict);
-        let base_font = descriptor
-            .get::<Stream<'_>>(FONT_FILE2)
-            .and_then(|stream| loader.programs.load(&stream))
-            .filter(|program| program.kind() == ProgramKind::Sfnt)?;
 
         let postscript_name = dict
             .get::<Name<'_>>(BASE_FONT)
