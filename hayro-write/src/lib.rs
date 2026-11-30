@@ -18,7 +18,7 @@ use hayro_syntax::object::ObjRef;
 use hayro_syntax::object::Object;
 use hayro_syntax::object::dict::keys::{
     ANNOTS, AP, ART_BOX, AS, BBOX, BLEED_BOX, COLORSPACE, CONTENTS, EXT_G_STATE, F, FONT, GROUP,
-    MATRIX, N, OC, PATTERN, PROPERTIES, RECT, SHADING, TRIM_BOX, USER_UNIT, XOBJECT,
+    MATRIX, N, OC, PATTERN, PROPERTIES, RECT, SHADING, SUBTYPE, TRIM_BOX, USER_UNIT, XOBJECT,
 };
 use hayro_syntax::object::{Array, Dict, MaybeRef, Stream};
 use hayro_syntax::page::{Page, Resources, Rotation};
@@ -723,9 +723,11 @@ impl ExtractionContext<'_> {
 /// `AS` names), as an `XObject` with the matrix A that maps its transformed bounding box onto the annotation's
 /// `Rect` (the stream's own `Matrix` is applied by `Do`). An annotation without `AP` is drawn as viewers draw it
 /// (`hayro_syntax::annotation::synthesise`, as hayro-interpret renders it). Hidden and no-view annotations are
-/// left out, and one in a layer keeps its layer (`OC`) when optional content is kept.
+/// left out, and one in a layer keeps its layer (`OC`) when optional content is kept. So is a link without the
+/// Print flag: its border is for the screen, and Acrobat does not print it, so it does not become page content.
 fn flatten_annotations(page: &Page<'_>, ctx: &mut ExtractionContext<'_>) -> Flattened {
     const HIDDEN: u32 = 1 << 1;
+    const PRINT: u32 = 1 << 2;
     const NO_ROTATE: u32 = 1 << 4;
     const NO_VIEW: u32 = 1 << 5;
     let mut out = Flattened::default();
@@ -733,7 +735,14 @@ fn flatten_annotations(page: &Page<'_>, ctx: &mut ExtractionContext<'_>) -> Flat
         return out;
     };
     for annot in annots.iter::<Dict<'_>>() {
-        if annot.get::<u32>(F).unwrap_or(0) & (HIDDEN | NO_VIEW) != 0 {
+        let flags = annot.get::<u32>(F).unwrap_or(0);
+        if flags & (HIDDEN | NO_VIEW) != 0 {
+            continue;
+        }
+        let link = annot
+            .get::<hayro_syntax::object::Name<'_>>(SUBTYPE)
+            .is_some_and(|s| s.deref() == b"Link");
+        if link && flags & PRINT == 0 {
             continue;
         }
         let placed = if annot.contains_key(AP) {
@@ -1206,6 +1215,32 @@ mod tests {
         // pdf.js: a 1-pt red border inset by half its width.
         assert_eq!(ops, "1 0 0 RG 1 w 20.5 20.5 39 19 re S");
         assert!(form.dict().get::<SyntaxName<'_>>(b"Subtype").is_some());
+    }
+
+    /// A link's border is drawn on screen but printed only with the Print flag, as Acrobat does: without it, the
+    /// copy leaves the link out of the page content.
+    #[test]
+    fn a_link_without_the_print_flag_is_not_flattened() {
+        let link = |flags: Option<i32>| {
+            move |a: &mut pdf_writer::Array<'_>| {
+                let mut d = a.push().dict();
+                d.pair(Name(b"Subtype"), Name(b"Link"));
+                if let Some(f) = flags {
+                    d.pair(Name(b"F"), f);
+                }
+                d.insert(Name(b"Rect"))
+                    .array()
+                    .items([20.0_f32, 20.0, 60.0, 40.0]);
+                d.insert(Name(b"Border")).array().items([0.0_f32, 0.0, 1.0]);
+                d.insert(Name(b"C")).array().items([1.0_f32, 0.0, 0.0]);
+            }
+        };
+        let (out, _) = copy(pdf(b"", link(None), |_| {}));
+        let content = page_content(&Pdf::new(out).unwrap());
+        assert!(!content.contains("HayroAnnot"), "{content}");
+        let (out, _) = copy(pdf(b"", link(Some(4)), |_| {}));
+        let content = page_content(&Pdf::new(out).unwrap());
+        assert!(content.contains("/HayroAnnot0 Do"), "{content}");
     }
 
     #[test]
