@@ -57,6 +57,8 @@ pub struct EncodedRadialAxialShading {
 pub struct EncodedSampledShading {
     pub(crate) samples: Arc<FxHashMap<(u16, u16), ColorComponents>>,
     pub(crate) function: Option<ShadingFunction>,
+    /// The samples are RGB already (`rgb_vertex`), not in the shading's color space.
+    pub(crate) rgb: bool,
 }
 
 /// Encoded dummy shading.
@@ -231,13 +233,30 @@ impl ShadingPattern {
                 function,
             } => {
                 let full_transform = self.matrix;
-                let samples = sample_triangles(triangles, full_transform, area);
+                let cs = &self.shading.color_space;
+                let rgb = function.is_none();
+                let samples = if rgb {
+                    let triangles: Vec<Triangle> = triangles
+                        .iter()
+                        .map(|t| {
+                            let mut t = t.clone();
+                            for v in [&mut t.p0, &mut t.p1, &mut t.p2] {
+                                v.colors = rgb_vertex(cs, &v.colors);
+                            }
+                            t
+                        })
+                        .collect();
+                    sample_triangles(&triangles, full_transform, area)
+                } else {
+                    sample_triangles(triangles, full_transform, area)
+                };
 
                 base_transform = Affine::IDENTITY;
 
                 EncodedShadingType::Sampled(EncodedSampledShading {
                     samples: Arc::new(samples),
                     function: function.clone(),
+                    rgb: function.is_none(),
                 })
             }
             ShadingType::CoonsPatchMesh { patches, function } => {
@@ -254,7 +273,15 @@ impl ShadingPattern {
                         continue;
                     }
                     triangles.clear();
-                    patch.to_triangles(&mut triangles);
+                    if function.is_none() {
+                        let mut patch = patch.clone();
+                        for c in &mut patch.colors {
+                            *c = rgb_vertex(&self.shading.color_space, c);
+                        }
+                        patch.to_triangles(&mut triangles);
+                    } else {
+                        patch.to_triangles(&mut triangles);
+                    }
                     sample_triangles_into(&mut samples, &triangles, full_transform, area);
                 }
 
@@ -263,6 +290,7 @@ impl ShadingPattern {
                 EncodedShadingType::Sampled(EncodedSampledShading {
                     samples: Arc::new(samples),
                     function: function.clone(),
+                    rgb: function.is_none(),
                 })
             }
             ShadingType::TensorProductPatchMesh { patches, function } => {
@@ -279,7 +307,15 @@ impl ShadingPattern {
                         continue;
                     }
                     triangles.clear();
-                    patch.to_triangles(&mut triangles);
+                    if function.is_none() {
+                        let mut patch = patch.clone();
+                        for c in &mut patch.colors {
+                            *c = rgb_vertex(&self.shading.color_space, c);
+                        }
+                        patch.to_triangles(&mut triangles);
+                    } else {
+                        patch.to_triangles(&mut triangles);
+                    }
                     sample_triangles_into(&mut samples, &triangles, full_transform, area);
                 }
 
@@ -288,6 +324,7 @@ impl ShadingPattern {
                 EncodedShadingType::Sampled(EncodedSampledShading {
                     samples: Arc::new(samples),
                     function: function.clone(),
+                    rgb: function.is_none(),
                 })
             }
             ShadingType::Dummy => {
@@ -367,6 +404,14 @@ fn points_bbox(points: &[Point], transform: Affine) -> Rect {
         r = r.union_pt(transform * *p);
     }
     r
+}
+
+/// A mesh vertex color without a function, turned into RGB before it is interpolated, as Acrobat and pdfium
+/// interpolate mesh colors: between CMYK corners, interpolating CMYK and converting each pixel gives lighter
+/// mid-tones than they show (pdfium's fx/shading/2_shading_type_6_00.pdf).
+fn rgb_vertex(color_space: &ColorSpace, color: &ColorComponents) -> ColorComponents {
+    let [r, g, b, _] = color_space.to_rgba(color, 1.0).components();
+    smallvec::smallvec![r, g, b]
 }
 
 fn sample_triangles(
@@ -501,7 +546,11 @@ impl EncodedShadingType {
 
                 Some(color_space.to_rgba(val, 1.0))
             }
-            Self::Sampled(EncodedSampledShading { samples, function }) => {
+            Self::Sampled(EncodedSampledShading {
+                samples,
+                function,
+                rgb,
+            }) => {
                 let sample_point = (pos.x as u16, pos.y as u16);
 
                 if let Some(color) = samples.get(&sample_point) {
@@ -510,6 +559,8 @@ impl EncodedShadingType {
                         let val = &mut val[..function.num_outputs()];
                         function.eval(color, val)?;
                         Some(color_space.to_rgba(val, 1.0))
+                    } else if *rgb && color.len() == 3 {
+                        Some(AlphaColor::new([color[0], color[1], color[2], 1.0]))
                     } else {
                         Some(color_space.to_rgba(color, 1.0))
                     }

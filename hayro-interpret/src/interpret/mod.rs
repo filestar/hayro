@@ -31,6 +31,7 @@ pub(crate) mod state;
 pub(crate) mod text;
 
 const ANNOTATION_HIDDEN: u32 = 1 << 1;
+const ANNOTATION_NO_ROTATE: u32 = 1 << 4;
 const ANNOTATION_NO_VIEW: u32 = 1 << 5;
 
 pub use state::ActiveTransferFunction;
@@ -158,14 +159,21 @@ pub fn interpret_page<'a>(
     if render_content.contains(RenderContent::ANNOTATIONS)
         && let Some(annot_arr) = page.raw().get::<Array<'_>>(ANNOTS)
     {
+        let rotate = match page.rotation() {
+            hayro_syntax::page::Rotation::None => 0.0,
+            hayro_syntax::page::Rotation::Horizontal => 90.0,
+            hayro_syntax::page::Rotation::Flipped => 180.0,
+            hayro_syntax::page::Rotation::FlippedHorizontal => 270.0,
+        };
         for annot in annot_arr.iter::<Dict<'_>>() {
-            interpret_annotation(&annot, resources, context, device);
+            interpret_annotation(&annot, rotate, resources, context, device);
         }
     }
 }
 
 fn interpret_annotation<'a>(
     annot: &Dict<'a>,
+    page_rotate: f64,
     resources: &Resources<'a>,
     context: &mut Context<'a>,
     device: &mut impl Device<'a>,
@@ -179,7 +187,25 @@ fn interpret_annotation<'a>(
     // An annotation in a layer that is off is not drawn (PDF 2.0 8.11.3.3, the annotation's `OC`).
     let has_oc = crate::x_object::xobject_oc(annot, context);
     if context.ocg_state.is_visible() {
+        // 12.5.3, NoRotate: the annotation does not turn with the page's Rotate. It stays upright on the turned
+        // page, pivoting on the upper-left corner of its Rect.
+        let no_rotate = flags & ANNOTATION_NO_ROTATE != 0 && page_rotate != 0.0;
+        let pivot = annot
+            .get::<Rect>(RECT)
+            .map(|r| r.to_kurbo())
+            .filter(|_| no_rotate);
+        if let Some(r) = pivot {
+            context.save_state();
+            context.pre_concat_affine(
+                Affine::translate((r.min_x(), r.max_y()))
+                    * Affine::rotate(page_rotate.to_radians())
+                    * Affine::translate((-r.min_x(), -r.max_y())),
+            );
+        }
         interpret_visible_annotation(annot, resources, context, device);
+        if pivot.is_some() {
+            context.restore_state(device);
+        }
     }
     if has_oc {
         context.ocg_state.end_marked_content();
@@ -259,9 +285,11 @@ fn interpret_visible_annotation<'a>(
             };
             device.push_transparency_group(synth.opacity, None, blend);
         }
+        // A FreeText appearance draws with two fonts of its own (`annotation::freetext_resources_bytes`).
+        let own = synth.fonts.then(freetext_resources).flatten();
         interpret(
             TypedIter::new(synth.ops.as_bytes()),
-            resources,
+            own.as_ref().unwrap_or(resources),
             context,
             device,
         );
@@ -269,6 +297,17 @@ fn interpret_visible_annotation<'a>(
             device.pop_transparency_group();
         }
     }
+}
+
+/// The resources of a synthesised FreeText appearance, built once.
+fn freetext_resources() -> Option<Resources<'static>> {
+    use hayro_syntax::reader::{Reader, ReaderExt};
+    static BYTES: std::sync::OnceLock<&'static [u8]> = std::sync::OnceLock::new();
+    let bytes: &'static [u8] =
+        BYTES.get_or_init(|| Box::leak(annotation::freetext_resources_bytes().into_boxed_slice()));
+    Reader::new(bytes)
+        .read_without_context::<Dict<'static>>()
+        .map(Resources::new)
 }
 
 fn appearance_stream<'a>(annot: &Dict<'a>) -> Option<Stream<'a>> {

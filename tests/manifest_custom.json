@@ -24,6 +24,18 @@
     "file": "pdfs/custom/annotation_bbox_offset.pdf"
   },
   {
+    "id": "annotation_link_borders",
+    "file": "pdfs/custom/annotation_link_borders.pdf"
+  },
+  {
+    "id": "annotation_freetext_no_ap",
+    "file": "pdfs/custom/annotation_freetext_no_ap.pdf"
+  },
+  {
+    "id": "annotation_no_rotate",
+    "file": "pdfs/custom/annotation_no_rotate.pdf"
+  },
+  {
     "id": "annotation_after_unmatched_restore",
     "file": "pdfs/custom/annotation_after_unmatched_restore.pdf"
   },
@@ -708,6 +720,10 @@
   {
     "id": "pattern_shading_type6",
     "link": true
+  },
+  {
+    "id": "shading_coons_cmyk_rgb_interpolation",
+    "file": "pdfs/custom/shading_coons_cmyk_rgb_interpolation.pdf"
   },
   {
     "id": "pattern_shading_type6_2",
@@ -1408,6 +1424,10 @@
   {
     "id": "deeply_nested_object",
     "file": "pdfs/custom/deeply_nested_object.pdf"
+  },
+  {
+    "id": "pattern_tiling_uncolored_text",
+    "file": "pdfs/custom/pattern_tiling_uncolored_text.pdf"
   },
   {
     "id": "pattern_tiling_uncolored_named_base",
